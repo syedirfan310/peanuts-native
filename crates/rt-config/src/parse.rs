@@ -930,8 +930,10 @@ impl PnEngineConfig {
         }
         if let Some(v) = get_nonempty("DM_VK_OCCLUSION") {
             self.exec.occlusion = parse_c_bool(&v).unwrap_or(true);
+            self.exec.occlusion_set = true;
         } else if let Some(v) = get_nonempty("DM_VK_NO_OCCLUSION") {
             self.exec.occlusion = !parse_c_bool(&v).unwrap_or(false);
+            self.exec.occlusion_set = true;
         }
         if let Some(v) = get_nonempty("DM_VK_SKIP_WARN")
             && let Some(i) = parse_c_i32(&v)

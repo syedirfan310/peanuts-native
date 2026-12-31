@@ -2730,6 +2730,10 @@ typedef struct PnExecConfig {
      * `DM_VK_MESH_SCAN_ALWAYS`: look-ahead mesh draw scan even before first mesh draw (default `false`).
      */
     bool mesh_scan_always;
+    /**
+     * Whether `DM_VK_OCCLUSION` or `DM_VK_NO_OCCLUSION` was explicitly set in startup env (default `false`).
+     */
+    bool occlusion_set;
 } PnExecConfig;
 
 /**

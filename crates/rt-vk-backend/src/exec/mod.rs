@@ -318,6 +318,9 @@ pub struct PnVkbExecDevice {
     pub tick_ns: f64,
     /// Descriptors are pushed; else the replay has sets.
     pub push_descriptors: bool,
+    /// `PnBackendDefaults::oq_off`: disable occlusion queries when neither `DM_VK_OCCLUSION` nor
+    /// `DM_VK_NO_OCCLUSION` is set in startup env.
+    pub oq_off: bool,
     /// `vkGetDeviceProcAddr`, for what the replay's table has not.
     pub proc_addr: PnVkbFn,
     pub fns: PnVkbExecFns,
