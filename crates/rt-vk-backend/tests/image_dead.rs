@@ -286,3 +286,63 @@ fn urgent_prune_evicts_named_dead_image_with_free_system_ram() {
         pn_tex_map_del(&raw mut (*cache).images, SERIAL);
     }
 }
+
+#[test]
+fn pressed_non_urgent_sweep_keeps_pool_registered_orphan_image() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // Low MemAvailable (< 1536 MiB) sets `pressed = true` in `sweep_dead` even while well under the cache limit.
+    let base = setup(1024 << 20, 512, 1200);
+
+    const NAMED_SERIAL: u64 = 43;
+    const UNREGISTERED_SERIAL: u64 = 44;
+    let named = image(0x41000, base - 300, 4, true);
+    let unregistered = image(0x45000, base - 300, 4, true);
+    // SAFETY: serialized by TEST_LOCK.
+    unsafe {
+        (*named).serial = NAMED_SERIAL;
+        (*unregistered).serial = UNREGISTERED_SERIAL;
+        let cache = &raw mut pn_vkb_tex_cache;
+        if (*cache).owners.is_null() {
+            (*cache).owners = pn_tex_own_new();
+        }
+        pn_tex_own_set((*cache).owners, NAMED_SERIAL, 0x2234);
+        pn_tex_own_set((*cache).owners, UNREGISTERED_SERIAL, 0x2238);
+        assert!(pn_tex_map_put(
+            &raw mut (*cache).images,
+            NAMED_SERIAL,
+            named
+        ));
+        assert!(pn_tex_map_put(
+            &raw mut (*cache).images,
+            UNREGISTERED_SERIAL,
+            unregistered
+        ));
+        let mut t: PnNvnTexture = std::mem::zeroed();
+        t.serial = NAMED_SERIAL;
+        assert!(pn_vkb_reg_set(11, &t, null(), false, 0));
+    }
+
+    // Non-urgent sweep under low MemAvailable: truly unregistered orphan is evicted,
+    // while pool-registered GPU-written image stays alive.
+    assert_eq!(
+        there_urgent(base, false, [named, unregistered]),
+        [true, false],
+        "pool-registered image stays under routine low MemAvailable while unregistered orphan is evicted"
+    );
+    arrived();
+
+    // Urgent sweep still evicts the pool-registered image when the OS or VRAM demands memory.
+    assert_eq!(
+        there_urgent(base + 1, true, [named]),
+        [false],
+        "urgent sweep still evicts pool-registered dead image"
+    );
+
+    // SAFETY: clean up pool slot and serial map entries.
+    unsafe {
+        pn_vkb_reg_set(11, null(), null(), false, 0);
+        let cache = &raw mut pn_vkb_tex_cache;
+        pn_tex_map_del(&raw mut (*cache).images, NAMED_SERIAL);
+        pn_tex_map_del(&raw mut (*cache).images, UNREGISTERED_SERIAL);
+    }
+}

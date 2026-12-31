@@ -52,12 +52,12 @@ fn sweep_dead_cap(arm_driver: bool, force: bool, count: usize) -> usize {
     }
 }
 
-fn keeps_named_image(pressed: bool, urgent: bool) -> bool {
-    !pressed && !urgent
+fn keeps_named_image(urgent: bool) -> bool {
+    !urgent
 }
 
-fn checks_registered(gone: bool, newer_fast: bool, pressed: bool, urgent: bool) -> bool {
-    (gone && keeps_named_image(pressed, urgent)) || (newer_fast && !urgent)
+fn checks_registered(gone: bool, newer_fast: bool, urgent: bool) -> bool {
+    (gone || newer_fast) && keeps_named_image(urgent)
 }
 
 /// Maximum total bytes of pool-named baked lightmaps protected simultaneously under mild/moderate pressure.
@@ -1067,9 +1067,10 @@ impl Tex {
             let newer = newer_any || newer_fast;
             let (last, size) = (im.last_frame, im.bytes);
             // the walk over the pools' textures is made once, at the first image whose object is gone (or superseded early).
-            // Early superseded eviction (< 120 frames) always checks pool registration unless VRAM is urgent, so active
-            // shadow/lightmap pool textures are not evicted after 8 frames under normal memory pressure.
-            let check_reg = checks_registered(gone, newer_fast, pressed, urgent);
+            // Both orphaned and early superseded (< 120 frames) sweeps check pool registration unless memory is urgent, so
+            // active pool-registered targets (baked lighting cubemaps, shadow/lightmap textures) are not evicted under
+            // routine low MemAvailable (< 1536 MiB) and recreated blank.
+            let check_reg = checks_registered(gone, newer_fast, urgent);
             let registered = check_reg && {
                 // SAFETY: the lock is held; it writes the images' `pool_frame`, and `im` is not used after it.
                 unsafe {
@@ -2277,10 +2278,8 @@ mod tests {
 
     #[test]
     fn urgent_does_not_keep_named_dead_images() {
-        assert!(keeps_named_image(false, false));
-        assert!(!keeps_named_image(true, false));
-        assert!(!keeps_named_image(false, true));
-        assert!(!keeps_named_image(true, true));
+        assert!(keeps_named_image(false));
+        assert!(!keeps_named_image(true));
     }
 
     #[test]
@@ -2977,23 +2976,20 @@ mod tests {
             dead_kind(cur, old + 1, true, false, false, true, false, false),
             0
         );
-        // Orphaned image still referenced by a live texture pool is kept when not pressed/urgent.
-        assert!(keeps_named_image(false, false));
+        // Orphaned image still referenced by a live texture pool is kept unless urgent.
+        assert!(keeps_named_image(false));
         assert_eq!(
             dead_kind(cur, old, true, false, false, false, true, true),
             0
         );
         // Superseded image goes even if registered, once rest + fence + busy guards pass.
         assert_eq!(dead_kind(cur, old, true, false, false, true, true, true), 2);
-        // Early superseded eviction checks pool registration unless VRAM is urgent;
-        // orphaned eviction skips the check when pressed or urgent.
-        assert!(checks_registered(false, true, false, false));
-        assert!(checks_registered(false, true, true, false));
-        assert!(!checks_registered(false, true, true, true));
-        assert!(!checks_registered(false, true, false, true));
-        assert!(checks_registered(true, false, false, false));
-        assert!(!checks_registered(true, false, true, false));
-        assert!(!checks_registered(true, false, false, true));
+        // Both early superseded and orphaned sweeps check pool registration unless memory is urgent.
+        assert!(checks_registered(false, true, false));
+        assert!(!checks_registered(false, true, true));
+        assert!(checks_registered(true, false, false));
+        assert!(!checks_registered(true, false, true));
+        assert!(!checks_registered(false, false, false));
     }
 
     #[test]
