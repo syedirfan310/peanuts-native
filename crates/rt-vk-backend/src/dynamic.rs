@@ -179,7 +179,12 @@ fn viewport(f: &PnVkbFacts, pass: &PnVkbPass, state: &PnVkbState) -> [f32; 6] {
         h = 1.0;
     }
     let [near, far] = state.dr.map(|v| v.clamp(0.0, 1.0));
-    [x, y + h, w, -h, near, far]
+    let mut out = [x, y + h, w, -h, near, far];
+    if rt_config::pn_rt_config_test_pos_vp_env() && out[3] < 0.0 {
+        out[1] += out[3];
+        out[3] = -out[3];
+    }
+    out
 }
 
 /// Adds what a draw can write, its viewport inside its scissor, to the rectangle of the pass.
@@ -322,6 +327,9 @@ fn restarts(f: &PnVkbFacts, state: &PnVkbState) -> bool {
         return false;
     }
     let last = last_index(f.index_type);
+    if index > last {
+        return false;
+    }
     if index != last {
         static SAID: AtomicI32 = AtomicI32::new(0);
         diag::red_once(&SAID, move || {
@@ -404,7 +412,12 @@ impl PnVkbDyn {
 
         // VkCullModeFlags has NVN's values. The winding is nvn_mtl.m's: 0 is counter-clockwise in Vulkan
         let front = u32::from((poly.front() != 0) == has(PN_VKB_DRAW_QUEUE_ORIGIN_LL));
-        m |= set(all, &mut self.cull, poly.cull(), PN_VKB_DYN_CULL);
+        let cull = if rt_config::pn_rt_config_test_no_cull_env() {
+            0
+        } else {
+            poly.cull()
+        };
+        m |= set(all, &mut self.cull, cull, PN_VKB_DYN_CULL);
         m |= set(all, &mut self.ff, front, PN_VKB_DYN_FRONT);
         if !has(PN_VKB_DRAW_MESH) && !f.fixed_topology() {
             // (each time where pipelines may have it fixed: the bind of one leaves it undefined, drawn with or not)

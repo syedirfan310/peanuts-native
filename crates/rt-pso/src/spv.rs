@@ -227,6 +227,7 @@ pub(crate) const OP_I_NOT_EQUAL: u32 = 171;
 pub(crate) const OP_U_LESS_THAN: u32 = 176;
 pub(crate) const OP_U_LESS_THAN_EQUAL: u32 = 178;
 pub(crate) const OP_F_ORD_LESS_THAN: u32 = 184;
+pub(crate) const OP_F_ORD_GREATER_THAN: u32 = 186;
 pub(crate) const OP_SHIFT_RIGHT_LOGICAL: u32 = 194;
 pub(crate) const OP_SHIFT_RIGHT_ARITHMETIC: u32 = 195;
 pub(crate) const OP_SHIFT_LEFT_LOGICAL: u32 = 196;

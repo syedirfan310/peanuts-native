@@ -46,7 +46,10 @@ pub use parse::{
     pn_rt_config_occlusion_env_set, pn_rt_config_pool_handles_env,
     pn_rt_config_pool_swap_late_live_env,
     pn_rt_config_rawload_env, pn_rt_config_red_repeat_env, pn_rt_config_selftest_frames_env,
-    pn_rt_config_set_gident_active, pn_rt_config_thermal_cap_env, pn_rt_config_tu_oq_wfi2_env,
+    pn_rt_config_set_gident_active, pn_rt_config_test_depth_clamp_env,
+    pn_rt_config_test_fs_clamp_fp16_env, pn_rt_config_test_no_cull_env,
+    pn_rt_config_test_no_ib2_env, pn_rt_config_test_no_list_restart_env,
+    pn_rt_config_test_pos_vp_env, pn_rt_config_thermal_cap_env, pn_rt_config_tu_oq_wfi2_env,
     PnConfigParseError,
 };
 pub use policy::{

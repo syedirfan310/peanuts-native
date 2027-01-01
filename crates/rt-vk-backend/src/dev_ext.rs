@@ -116,7 +116,7 @@ pub extern "C" fn pn_vkb_ext_mem_host_on() -> bool {
 /// Whether the device restarts triangle lists (`primitiveTopologyListRestart`).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_list_restart_on() -> bool {
-    LIST_RESTART.on()
+    !rt_config::pn_rt_config_test_no_list_restart_env() && LIST_RESTART.on()
 }
 
 /// Whether the device's queues take a performance hint (`queuePerfHint`).

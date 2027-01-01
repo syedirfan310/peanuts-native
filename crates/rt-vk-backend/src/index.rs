@@ -48,7 +48,7 @@ impl PnVkbIndex {
     ) -> u32 {
         let has = |flag| flags & flag != 0;
         // the older call has no size
-        let size = if has(PN_VKB_DRAW_INDEX_RANGE) {
+        let size = if has(PN_VKB_DRAW_INDEX_RANGE) && !rt_config::pn_rt_config_test_no_ib2_env() {
             size
         } else {
             VK_WHOLE_SIZE

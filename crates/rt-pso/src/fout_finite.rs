@@ -161,6 +161,15 @@ fn scan(w: &[u32], insts: &[(usize, usize)]) -> Scan {
 /// Returns `Ok(None)` when the module is not a fragment shader or has no eligible color output
 /// stores, `Ok(Some(words))` when rewritten, and `Err(reason)` for malformed SPIR-V or ID overflow.
 pub fn fout_finite(w: &[u32]) -> Result<Option<Vec<u32>>, String> {
+    fout_finite_inner(w, None)
+}
+
+/// Same as [`fout_finite`], and also clamps finite color outputs to `[-max_abs, max_abs]`.
+pub fn fout_finite_clamped(w: &[u32], max_abs: f32) -> Result<Option<Vec<u32>>, String> {
+    fout_finite_inner(w, Some(max_abs.abs()))
+}
+
+fn fout_finite_inner(w: &[u32], max_abs: Option<f32>) -> Result<Option<Vec<u32>>, String> {
     let insts = decode_insts(w)?;
     let mut s = scan(w, &insts);
     if !s.is_fragment || s.f32_ty == 0 || s.color_vars.is_empty() || s.first_fn == w.len() {
@@ -304,6 +313,45 @@ pub fn fout_finite(w: &[u32]) -> Result<Option<Vec<u32>>, String> {
         Ok(zvec)
     };
 
+    let mut pos_consts: HashMap<u32, u32> = HashMap::new();
+    let mut neg_consts: HashMap<u32, u32> = HashMap::new();
+    let mut f32_pos: u32 = 0;
+    let mut f32_neg: u32 = 0;
+
+    let ensure_splat = |bits: u32,
+                            scalar_id: &mut u32,
+                            cache: &mut HashMap<u32, u32>,
+                            shape: FloatShape,
+                            f32_ty: u32,
+                            added: &mut Vec<u32>,
+                            alloc: &mut dyn FnMut() -> Result<u32, String>|
+     -> Result<u32, String> {
+        if let Some(&id) = cache.get(&shape.ty_id) {
+            return Ok(id);
+        }
+        if *scalar_id == 0 {
+            let cid = alloc()?;
+            *scalar_id = cid;
+            cache.insert(f32_ty, cid);
+            added.push((4 << 16) | OP_CONSTANT);
+            added.push(f32_ty);
+            added.push(cid);
+            added.push(bits);
+        }
+        if shape.comps == 1 {
+            return Ok(*scalar_id);
+        }
+        let vid = alloc()?;
+        cache.insert(shape.ty_id, vid);
+        added.push(((3 + shape.comps) << 16) | OP_CONSTANT_COMPOSITE);
+        added.push(shape.ty_id);
+        added.push(vid);
+        for _ in 0..shape.comps {
+            added.push(*scalar_id);
+        }
+        Ok(vid)
+    };
+
     let mut rewrote = false;
     for &(off, len) in &insts {
         if off < s.first_fn {
@@ -335,9 +383,40 @@ pub fn fout_finite(w: &[u32]) -> Result<Option<Vec<u32>>, String> {
                 zero_id,
                 val_id,
             ]);
+            let final_val = if let Some(limit) = max_abs {
+                let hi_c = ensure_splat(
+                    limit.to_bits(),
+                    &mut f32_pos,
+                    &mut pos_consts,
+                    shape,
+                    s.f32_ty,
+                    &mut added_consts,
+                    &mut alloc_id,
+                )?;
+                let lo_c = ensure_splat(
+                    (-limit).to_bits(),
+                    &mut f32_neg,
+                    &mut neg_consts,
+                    shape,
+                    s.f32_ty,
+                    &mut added_consts,
+                    &mut alloc_id,
+                )?;
+                let gt_hi = alloc_id()?;
+                let c_hi = alloc_id()?;
+                let lt_lo = alloc_id()?;
+                let c_lo = alloc_id()?;
+                body.extend_from_slice(&[(5 << 16) | OP_F_ORD_GREATER_THAN, bty, gt_hi, clean, hi_c]);
+                body.extend_from_slice(&[(6 << 16) | OP_SELECT, shape.ty_id, c_hi, gt_hi, hi_c, clean]);
+                body.extend_from_slice(&[(5 << 16) | OP_F_ORD_LESS_THAN, bty, lt_lo, c_hi, lo_c]);
+                body.extend_from_slice(&[(6 << 16) | OP_SELECT, shape.ty_id, c_lo, lt_lo, lo_c, c_hi]);
+                c_lo
+            } else {
+                clean
+            };
             body.push(w[off]);
             body.push(ptr_id);
-            body.push(clean);
+            body.push(final_val);
             if len > 3 {
                 body.extend_from_slice(&w[off + 3..off + len]);
             }

@@ -1792,6 +1792,46 @@ pub fn pn_rt_config_occlusion_env_set() -> bool {
     env_nonempty("DM_VK_OCCLUSION").is_some() || env_nonempty("DM_VK_NO_OCCLUSION").is_some()
 }
 
+fn cached_test_flag(cell: &std::sync::OnceLock<bool>, key: &str) -> bool {
+    *cell.get_or_init(|| env_nonempty(key).as_deref() == Some("1"))
+}
+
+/// Diagnostic toggle (`DM_VK_TEST_DEPTH_CLAMP=1`): force `depthClampEnable=true` on all pipelines.
+pub fn pn_rt_config_test_depth_clamp_env() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cached_test_flag(&ON, "DM_VK_TEST_DEPTH_CLAMP")
+}
+
+/// Diagnostic toggle (`DM_VK_TEST_NO_LIST_RESTART=1`): disable `VK_EXT_primitive_topology_list_restart`.
+pub fn pn_rt_config_test_no_list_restart_env() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cached_test_flag(&ON, "DM_VK_TEST_NO_LIST_RESTART")
+}
+
+/// Diagnostic toggle (`DM_VK_TEST_NO_IB2=1`): bind index buffers via `vkCmdBindIndexBuffer` instead of `vkCmdBindIndexBuffer2`.
+pub fn pn_rt_config_test_no_ib2_env() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cached_test_flag(&ON, "DM_VK_TEST_NO_IB2")
+}
+
+/// Diagnostic toggle (`DM_VK_TEST_NO_CULL=1`): force `VK_CULL_MODE_NONE` on all draws.
+pub fn pn_rt_config_test_no_cull_env() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cached_test_flag(&ON, "DM_VK_TEST_NO_CULL")
+}
+
+/// Diagnostic toggle (`DM_VK_TEST_POS_VP=1`): keep viewport height positive (renders upside-down to test negative-height clipping).
+pub fn pn_rt_config_test_pos_vp_env() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cached_test_flag(&ON, "DM_VK_TEST_POS_VP")
+}
+
+/// Diagnostic toggle (`DM_VK_TEST_FS_CLAMP_FP16=1`): clamp fragment color outputs to `[-65024.0, 65024.0]` (and NaN/Inf to `0.0`).
+pub fn pn_rt_config_test_fs_clamp_fp16_env() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cached_test_flag(&ON, "DM_VK_TEST_FS_CLAMP_FP16")
+}
+
 /// Reads `DM_VK_LIGHT_ATLAS_PREFETCH` (default `true`): eagerly prepare baked-lighting atlases on
 /// sampled pool registration.
 pub fn pn_rt_config_light_atlas_prefetch_env() -> bool {

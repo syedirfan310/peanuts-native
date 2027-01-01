@@ -344,7 +344,9 @@ impl<'a> Description<'a> {
                 ..Default::default()
             },
             rasterization: Rasterization {
-                depth_clamp: (k.depth_clamp != 0 && host.c.depth_clamp).into(),
+                depth_clamp: ((k.depth_clamp != 0 || rt_config::pn_rt_config_test_depth_clamp_env())
+                    && host.c.depth_clamp)
+                    .into(),
                 polygon: k.poly_mode.into(),
                 line_width: 1.0,
                 ..Default::default()
