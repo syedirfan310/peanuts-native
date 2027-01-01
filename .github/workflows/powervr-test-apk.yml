@@ -106,7 +106,7 @@ jobs:
             "$AAPT2" dump badging app/out/peanuts-native-peanuts.apk | grep -E '^(package:|application-label:)'
           fi
       - name: Upload PowerVR Test APK artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d229652f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: peanuts-powervr-test-apk
           path: app/out/peanuts-native-peanuts.apk
