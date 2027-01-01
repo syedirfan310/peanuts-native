@@ -1826,10 +1826,15 @@ pub fn pn_rt_config_test_pos_vp_env() -> bool {
     cached_test_flag(&ON, "DM_VK_TEST_POS_VP")
 }
 
-/// Diagnostic toggle (`DM_VK_TEST_FS_CLAMP_FP16=1`): clamp fragment color outputs to `[-65024.0, 65024.0]` (and NaN/Inf to `0.0`).
-pub fn pn_rt_config_test_fs_clamp_fp16_env() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    cached_test_flag(&ON, "DM_VK_TEST_FS_CLAMP_FP16")
+/// Diagnostic toggle (`DM_VK_TEST_FS_CLAMP_FP16`): `1` = bitcast NaN/Inf -> 0.0 only,
+/// `2` = bitcast NaN/Inf -> 0.0 plus clamp finite outputs to `[-65024.0, 65024.0]`.
+pub fn pn_rt_config_test_fs_clamp_fp16_env() -> u32 {
+    static MODE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match env_nonempty("DM_VK_TEST_FS_CLAMP_FP16").as_deref() {
+        Some("1") => 1,
+        Some("2") => 2,
+        _ => 0,
+    })
 }
 
 /// Reads `DM_VK_LIGHT_ATLAS_PREFETCH` (default `true`): eagerly prepare baked-lighting atlases on

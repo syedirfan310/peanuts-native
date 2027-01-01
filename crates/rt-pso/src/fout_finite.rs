@@ -27,12 +27,15 @@ struct FloatShape {
 struct Scan {
     is_fragment: bool,
     f32_ty: u32,
+    u32_ty: u32,
     bool_ty: u32,
     f32_zero: u32,
     /// Map from `f32`/`vecN<f32>` type ID -> component count (`1..=4`).
     float_shapes: HashMap<u32, u32>,
     /// Map from component count (`2..=4`) -> `vecN<f32>` type ID.
     fvec_ty: [u32; 5],
+    /// Map from component count (`2..=4`) -> `vecN<u32>` type ID.
+    uvec_ty: [u32; 5],
     /// Map from component count (`2..=4`) -> `vecN<bool>` type ID.
     bvec_ty: [u32; 5],
     /// Map from `vecN<f32>` / `f32` type ID -> all-zero constant ID.
@@ -97,6 +100,9 @@ fn scan(w: &[u32], insts: &[(usize, usize)]) -> Scan {
             OP_TYPE_BOOL if len == 2 => {
                 s.bool_ty = a[0];
             }
+            OP_TYPE_INT if len == 4 && a[1] == 32 && a[2] == 0 => {
+                s.u32_ty = a[0];
+            }
             OP_TYPE_FLOAT if len >= 3 && a[1] == 32 => {
                 s.f32_ty = a[0];
                 s.float_shapes.insert(a[0], 1);
@@ -106,6 +112,8 @@ fn scan(w: &[u32], insts: &[(usize, usize)]) -> Scan {
                 if elem == s.f32_ty && s.f32_ty != 0 {
                     s.float_shapes.insert(id, cnt);
                     s.fvec_ty[cnt as usize] = id;
+                } else if elem == s.u32_ty && s.u32_ty != 0 {
+                    s.uvec_ty[cnt as usize] = id;
                 } else if elem == s.bool_ty && s.bool_ty != 0 {
                     s.bvec_ty[cnt as usize] = id;
                 }
@@ -161,15 +169,20 @@ fn scan(w: &[u32], insts: &[(usize, usize)]) -> Scan {
 /// Returns `Ok(None)` when the module is not a fragment shader or has no eligible color output
 /// stores, `Ok(Some(words))` when rewritten, and `Err(reason)` for malformed SPIR-V or ID overflow.
 pub fn fout_finite(w: &[u32]) -> Result<Option<Vec<u32>>, String> {
-    fout_finite_inner(w, None)
+    fout_finite_inner(w, false, None)
 }
 
-/// Same as [`fout_finite`], and also clamps finite color outputs to `[-max_abs, max_abs]`.
-pub fn fout_finite_clamped(w: &[u32], max_abs: f32) -> Result<Option<Vec<u32>>, String> {
-    fout_finite_inner(w, Some(max_abs.abs()))
+/// Fast-math-proof variant using integer `OpBitcast` exponent mask (`(bits & 0x7f800000) == 0x7f800000`)
+/// to zero NaN/Inf, optionally followed by clamping finite outputs to `[-max_abs, max_abs]`.
+pub fn fout_finite_bitcast(w: &[u32], max_abs: Option<f32>) -> Result<Option<Vec<u32>>, String> {
+    fout_finite_inner(w, true, max_abs.map(f32::abs))
 }
 
-fn fout_finite_inner(w: &[u32], max_abs: Option<f32>) -> Result<Option<Vec<u32>>, String> {
+fn fout_finite_inner(
+    w: &[u32],
+    use_bitcast: bool,
+    max_abs: Option<f32>,
+) -> Result<Option<Vec<u32>>, String> {
     let insts = decode_insts(w)?;
     let mut s = scan(w, &insts);
     if !s.is_fragment || s.f32_ty == 0 || s.color_vars.is_empty() || s.first_fn == w.len() {
@@ -313,40 +326,71 @@ fn fout_finite_inner(w: &[u32], max_abs: Option<f32>) -> Result<Option<Vec<u32>>
         Ok(zvec)
     };
 
-    let mut pos_consts: HashMap<u32, u32> = HashMap::new();
-    let mut neg_consts: HashMap<u32, u32> = HashMap::new();
-    let mut f32_pos: u32 = 0;
-    let mut f32_neg: u32 = 0;
-
-    let ensure_splat = |bits: u32,
-                            scalar_id: &mut u32,
-                            cache: &mut HashMap<u32, u32>,
-                            shape: FloatShape,
-                            f32_ty: u32,
+    let ensure_u32_shape = |s: &mut Scan,
+                            comps: u32,
                             added: &mut Vec<u32>,
                             alloc: &mut dyn FnMut() -> Result<u32, String>|
      -> Result<u32, String> {
-        if let Some(&id) = cache.get(&shape.ty_id) {
+        if s.u32_ty == 0 {
+            let id = alloc()?;
+            s.u32_ty = id;
+            added.push((4 << 16) | OP_TYPE_INT);
+            added.push(id);
+            added.push(32);
+            added.push(0);
+        }
+        if comps == 1 {
+            return Ok(s.u32_ty);
+        }
+        let idx = comps as usize;
+        if s.uvec_ty[idx] == 0 {
+            let id = alloc()?;
+            s.uvec_ty[idx] = id;
+            added.push((4 << 16) | OP_TYPE_VECTOR);
+            added.push(id);
+            added.push(s.u32_ty);
+            added.push(comps);
+        }
+        Ok(s.uvec_ty[idx])
+    };
+
+    let mut pos_consts: HashMap<u32, u32> = HashMap::new();
+    let mut neg_consts: HashMap<u32, u32> = HashMap::new();
+    let mut exp_consts: HashMap<u32, u32> = HashMap::new();
+    let mut f32_pos: u32 = 0;
+    let mut f32_neg: u32 = 0;
+    let mut u32_exp: u32 = 0;
+
+    let ensure_splat = |bits: u32,
+                        scalar_id: &mut u32,
+                        cache: &mut HashMap<u32, u32>,
+                        target_ty: u32,
+                        comps: u32,
+                        elem_ty: u32,
+                        added: &mut Vec<u32>,
+                        alloc: &mut dyn FnMut() -> Result<u32, String>|
+     -> Result<u32, String> {
+        if let Some(&id) = cache.get(&target_ty) {
             return Ok(id);
         }
         if *scalar_id == 0 {
             let cid = alloc()?;
             *scalar_id = cid;
-            cache.insert(f32_ty, cid);
+            cache.insert(elem_ty, cid);
             added.push((4 << 16) | OP_CONSTANT);
-            added.push(f32_ty);
+            added.push(elem_ty);
             added.push(cid);
             added.push(bits);
         }
-        if shape.comps == 1 {
+        if comps == 1 {
             return Ok(*scalar_id);
         }
         let vid = alloc()?;
-        cache.insert(shape.ty_id, vid);
-        added.push(((3 + shape.comps) << 16) | OP_CONSTANT_COMPOSITE);
-        added.push(shape.ty_id);
+        cache.insert(target_ty, vid);
+        added.push(((3 + comps) << 16) | OP_CONSTANT_COMPOSITE);
+        added.push(target_ty);
         added.push(vid);
-        for _ in 0..shape.comps {
+        for _ in 0..comps {
             added.push(*scalar_id);
         }
         Ok(vid)
@@ -367,14 +411,35 @@ fn fout_finite_inner(w: &[u32], max_abs: Option<f32>) -> Result<Option<Vec<u32>>
             let bty = ensure_bool_shape(&mut s, shape.comps, &mut added_types, &mut alloc_id)?;
             let zero_id = ensure_zero(&mut s, shape, &mut added_consts, &mut alloc_id)?;
 
-            let is_nan = alloc_id()?;
-            let is_inf = alloc_id()?;
-            let bad = alloc_id()?;
+            let bad = if use_bitcast {
+                let uty = ensure_u32_shape(&mut s, shape.comps, &mut added_types, &mut alloc_id)?;
+                let exp_mask = ensure_splat(
+                    0x7f80_0000,
+                    &mut u32_exp,
+                    &mut exp_consts,
+                    uty,
+                    shape.comps,
+                    s.u32_ty,
+                    &mut added_consts,
+                    &mut alloc_id,
+                )?;
+                let bits = alloc_id()?;
+                let exp = alloc_id()?;
+                let eq = alloc_id()?;
+                body.extend_from_slice(&[(4 << 16) | OP_BITCAST, uty, bits, val_id]);
+                body.extend_from_slice(&[(5 << 16) | OP_BITWISE_AND, uty, exp, bits, exp_mask]);
+                body.extend_from_slice(&[(5 << 16) | OP_I_EQUAL, bty, eq, exp, exp_mask]);
+                eq
+            } else {
+                let is_nan = alloc_id()?;
+                let is_inf = alloc_id()?;
+                let or = alloc_id()?;
+                body.extend_from_slice(&[(4 << 16) | OP_IS_NAN, bty, is_nan, val_id]);
+                body.extend_from_slice(&[(4 << 16) | OP_IS_INF, bty, is_inf, val_id]);
+                body.extend_from_slice(&[(5 << 16) | OP_LOGICAL_OR, bty, or, is_nan, is_inf]);
+                or
+            };
             let clean = alloc_id()?;
-
-            body.extend_from_slice(&[(4 << 16) | OP_IS_NAN, bty, is_nan, val_id]);
-            body.extend_from_slice(&[(4 << 16) | OP_IS_INF, bty, is_inf, val_id]);
-            body.extend_from_slice(&[(5 << 16) | OP_LOGICAL_OR, bty, bad, is_nan, is_inf]);
             body.extend_from_slice(&[
                 (6 << 16) | OP_SELECT,
                 shape.ty_id,
@@ -388,7 +453,8 @@ fn fout_finite_inner(w: &[u32], max_abs: Option<f32>) -> Result<Option<Vec<u32>>
                     limit.to_bits(),
                     &mut f32_pos,
                     &mut pos_consts,
-                    shape,
+                    shape.ty_id,
+                    shape.comps,
                     s.f32_ty,
                     &mut added_consts,
                     &mut alloc_id,
@@ -397,7 +463,8 @@ fn fout_finite_inner(w: &[u32], max_abs: Option<f32>) -> Result<Option<Vec<u32>>
                     (-limit).to_bits(),
                     &mut f32_neg,
                     &mut neg_consts,
-                    shape,
+                    shape.ty_id,
+                    shape.comps,
                     s.f32_ty,
                     &mut added_consts,
                     &mut alloc_id,
@@ -693,5 +760,57 @@ mod tests {
         fs.emit(OP_RETURN, &[]);
         fs.emit(OP_FUNCTION_END, &[]);
         assert_eq!(fout_finite(&fs.finish()).unwrap(), None);
+    }
+
+    #[test]
+    fn bitcast_modes_zero_nonfinite_and_optionally_clamp() {
+        let mut fs = Builder::new();
+        let entry = fs.id();
+        let v_col = fs.id();
+        let void_ty = fs.id();
+        let fn_ty = fs.id();
+        let f32_ty = fs.id();
+        let vec4_ty = fs.id();
+        let u32_ty = fs.id();
+        let p_out = fs.id();
+        let c_one = fs.id();
+        let c_vec = fs.id();
+        let lbl = fs.id();
+        fs.emit(OP_ENTRY_POINT, &[MODEL_FRAGMENT, entry, 0x6e69_616d, 0, v_col]);
+        fs.emit(OP_DECORATE, &[v_col, DEC_LOCATION, 0]);
+        fs.emit(OP_TYPE_VOID, &[void_ty]);
+        fs.emit(OP_TYPE_FUNCTION, &[fn_ty, void_ty]);
+        fs.emit(OP_TYPE_FLOAT, &[f32_ty, 32]);
+        fs.emit(OP_TYPE_VECTOR, &[vec4_ty, f32_ty, 4]);
+        fs.emit(OP_TYPE_INT, &[u32_ty, 32, 0]);
+        fs.emit(OP_TYPE_POINTER, &[p_out, SC_OUTPUT, vec4_ty]);
+        fs.emit(OP_CONSTANT, &[f32_ty, c_one, 0x3f80_0000]);
+        fs.emit(OP_CONSTANT_COMPOSITE, &[vec4_ty, c_vec, c_one, c_one, c_one, c_one]);
+        fs.emit(OP_VARIABLE, &[p_out, v_col, SC_OUTPUT]);
+        fs.emit(OP_FUNCTION, &[void_ty, entry, 0, fn_ty]);
+        fs.emit(OP_LABEL, &[lbl]);
+        fs.emit(OP_STORE, &[v_col, c_vec]);
+        fs.emit(OP_RETURN, &[]);
+        fs.emit(OP_FUNCTION_END, &[]);
+        let words = fs.finish();
+
+        // Mode 1: integer bitcast exponent check only, reuses existing OpTypeInt 32 0.
+        let m1 = fout_finite_bitcast(&words, None).unwrap().unwrap();
+        assert_eq!(count_op(&m1, OP_TYPE_INT), 1);
+        assert_eq!(count_op(&m1, OP_BITCAST), 1);
+        assert_eq!(count_op(&m1, OP_BITWISE_AND), 1);
+        assert_eq!(count_op(&m1, OP_I_EQUAL), 1);
+        assert_eq!(count_op(&m1, OP_IS_NAN), 0);
+        assert_eq!(count_op(&m1, OP_IS_INF), 0);
+        assert_eq!(count_op(&m1, OP_SELECT), 1);
+        assert_eq!(count_op(&m1, OP_F_ORD_GREATER_THAN), 0);
+
+        // Mode 2: integer bitcast NaN/Inf -> 0.0 PLUS +-65024 clamp.
+        let m2 = fout_finite_bitcast(&words, Some(65024.0)).unwrap().unwrap();
+        assert_eq!(count_op(&m2, OP_TYPE_INT), 1);
+        assert_eq!(count_op(&m2, OP_BITCAST), 1);
+        assert_eq!(count_op(&m2, OP_F_ORD_GREATER_THAN), 1);
+        assert_eq!(count_op(&m2, OP_F_ORD_LESS_THAN), 1);
+        assert_eq!(count_op(&m2, OP_SELECT), 3);
     }
 }

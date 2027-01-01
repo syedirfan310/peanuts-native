@@ -419,21 +419,21 @@ impl Maker {
             }
         }
         // DM_VK_FS_NAN_ZERO / DM_VK_TEST_FS_CLAMP_FP16 (fout_finite.rs): sanitize NaN/Inf (and optionally clamp to FP16/R11G11B10 finite max)
-        let clamp_fp16 = rt_config::pn_rt_config_test_fs_clamp_fp16_env();
-        if stage == FS && (clamp_fp16 || h.fs_nan_zero_wanted(sh.key)) {
-            let res = if clamp_fp16 {
-                step(|| crate::fout_finite::fout_finite_clamped(&w, 65024.0))
-            } else {
-                step(|| fout_finite(&w))
+        let clamp_mode = rt_config::pn_rt_config_test_fs_clamp_fp16_env();
+        if stage == FS && (clamp_mode != 0 || h.fs_nan_zero_wanted(sh.key)) {
+            let res = match clamp_mode {
+                1 => step(|| crate::fout_finite::fout_finite_bitcast(&w, None)),
+                2 => step(|| crate::fout_finite::fout_finite_bitcast(&w, Some(65024.0))),
+                _ => step(|| fout_finite(&w)),
             };
             match res {
                 Ok(Some(o)) => {
                     w = o;
                     if self.said.nan_zero.within(8) {
-                        let note = if clamp_fp16 {
-                            "non-finite colour outputs zeroed and finite values clamped to +-65024 (DM_VK_TEST_FS_CLAMP_FP16)"
-                        } else {
-                            "non-finite colour outputs replaced with 0.0 (DM_VK_FS_NAN_ZERO)"
+                        let note = match clamp_mode {
+                            1 => "non-finite colour outputs zeroed via bitcast exponent check (DM_VK_TEST_FS_CLAMP_FP16=1)",
+                            2 => "non-finite colour outputs zeroed via bitcast and finite values clamped to +-65024 (DM_VK_TEST_FS_CLAMP_FP16=2)",
+                            _ => "non-finite colour outputs replaced with 0.0 (DM_VK_FS_NAN_ZERO)",
                         };
                         h.log(&format!("pixel shader {:016x}: {note}", sh.key));
                     }
