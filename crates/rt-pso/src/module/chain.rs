@@ -432,7 +432,7 @@ impl Maker {
                     if self.said.nan_zero.within(8) {
                         let note = match clamp_mode {
                             1 => "non-finite colour outputs zeroed via bitcast exponent check (DM_VK_TEST_FS_CLAMP_FP16=1)",
-                            2 => "non-finite colour outputs zeroed via bitcast and finite values clamped to +-65024 (DM_VK_TEST_FS_CLAMP_FP16=2)",
+                            2 => "NaN colour outputs zeroed and +-Inf / >65024 clamped to +-65024 via pure integer bitops (DM_VK_TEST_FS_CLAMP_FP16=2)",
                             _ => "non-finite colour outputs replaced with 0.0 (DM_VK_FS_NAN_ZERO)",
                         };
                         h.log(&format!("pixel shader {:016x}: {note}", sh.key));

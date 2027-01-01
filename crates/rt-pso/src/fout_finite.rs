@@ -354,12 +354,16 @@ fn fout_finite_inner(
         Ok(s.uvec_ty[idx])
     };
 
-    let mut pos_consts: HashMap<u32, u32> = HashMap::new();
-    let mut neg_consts: HashMap<u32, u32> = HashMap::new();
+    let mut abs_consts: HashMap<u32, u32> = HashMap::new();
+    let mut sign_consts: HashMap<u32, u32> = HashMap::new();
     let mut exp_consts: HashMap<u32, u32> = HashMap::new();
-    let mut f32_pos: u32 = 0;
-    let mut f32_neg: u32 = 0;
+    let mut lim_consts: HashMap<u32, u32> = HashMap::new();
+    let mut uzero_consts: HashMap<u32, u32> = HashMap::new();
+    let mut u32_abs: u32 = 0;
+    let mut u32_sign: u32 = 0;
     let mut u32_exp: u32 = 0;
+    let mut u32_lim: u32 = 0;
+    let mut u32_zero: u32 = 0;
 
     let ensure_splat = |bits: u32,
                         scalar_id: &mut u32,
@@ -409,10 +413,33 @@ fn fout_finite_inner(
             let ptr_id = w[off + 1];
             let val_id = w[off + 2];
             let bty = ensure_bool_shape(&mut s, shape.comps, &mut added_types, &mut alloc_id)?;
-            let zero_id = ensure_zero(&mut s, shape, &mut added_consts, &mut alloc_id)?;
 
-            let bad = if use_bitcast {
+            let final_val = if use_bitcast && let Some(limit) = max_abs {
+                // Pure integer IEEE-754 sanitization (100% immune to driver fast-math):
+                // - NaN (|bits| > 0x7f800000) -> +0.0
+                // - +Inf / finite > +limit    -> +limit (preserves far-plane depth/fog distance)
+                // - -Inf / finite < -limit    -> -limit
                 let uty = ensure_u32_shape(&mut s, shape.comps, &mut added_types, &mut alloc_id)?;
+                let abs_mask = ensure_splat(
+                    0x7fff_ffff,
+                    &mut u32_abs,
+                    &mut abs_consts,
+                    uty,
+                    shape.comps,
+                    s.u32_ty,
+                    &mut added_consts,
+                    &mut alloc_id,
+                )?;
+                let sign_mask = ensure_splat(
+                    0x8000_0000,
+                    &mut u32_sign,
+                    &mut sign_consts,
+                    uty,
+                    shape.comps,
+                    s.u32_ty,
+                    &mut added_consts,
+                    &mut alloc_id,
+                )?;
                 let exp_mask = ensure_splat(
                     0x7f80_0000,
                     &mut u32_exp,
@@ -423,62 +450,85 @@ fn fout_finite_inner(
                     &mut added_consts,
                     &mut alloc_id,
                 )?;
-                let bits = alloc_id()?;
-                let exp = alloc_id()?;
-                let eq = alloc_id()?;
-                body.extend_from_slice(&[(4 << 16) | OP_BITCAST, uty, bits, val_id]);
-                body.extend_from_slice(&[(5 << 16) | OP_BITWISE_AND, uty, exp, bits, exp_mask]);
-                body.extend_from_slice(&[(5 << 16) | OP_I_EQUAL, bty, eq, exp, exp_mask]);
-                eq
-            } else {
-                let is_nan = alloc_id()?;
-                let is_inf = alloc_id()?;
-                let or = alloc_id()?;
-                body.extend_from_slice(&[(4 << 16) | OP_IS_NAN, bty, is_nan, val_id]);
-                body.extend_from_slice(&[(4 << 16) | OP_IS_INF, bty, is_inf, val_id]);
-                body.extend_from_slice(&[(5 << 16) | OP_LOGICAL_OR, bty, or, is_nan, is_inf]);
-                or
-            };
-            let clean = alloc_id()?;
-            body.extend_from_slice(&[
-                (6 << 16) | OP_SELECT,
-                shape.ty_id,
-                clean,
-                bad,
-                zero_id,
-                val_id,
-            ]);
-            let final_val = if let Some(limit) = max_abs {
-                let hi_c = ensure_splat(
+                let lim_bits = ensure_splat(
                     limit.to_bits(),
-                    &mut f32_pos,
-                    &mut pos_consts,
-                    shape.ty_id,
+                    &mut u32_lim,
+                    &mut lim_consts,
+                    uty,
                     shape.comps,
-                    s.f32_ty,
+                    s.u32_ty,
                     &mut added_consts,
                     &mut alloc_id,
                 )?;
-                let lo_c = ensure_splat(
-                    (-limit).to_bits(),
-                    &mut f32_neg,
-                    &mut neg_consts,
-                    shape.ty_id,
+                let u_zero = ensure_splat(
+                    0,
+                    &mut u32_zero,
+                    &mut uzero_consts,
+                    uty,
                     shape.comps,
-                    s.f32_ty,
+                    s.u32_ty,
                     &mut added_consts,
                     &mut alloc_id,
                 )?;
-                let gt_hi = alloc_id()?;
-                let c_hi = alloc_id()?;
-                let lt_lo = alloc_id()?;
-                let c_lo = alloc_id()?;
-                body.extend_from_slice(&[(5 << 16) | OP_F_ORD_GREATER_THAN, bty, gt_hi, clean, hi_c]);
-                body.extend_from_slice(&[(6 << 16) | OP_SELECT, shape.ty_id, c_hi, gt_hi, hi_c, clean]);
-                body.extend_from_slice(&[(5 << 16) | OP_F_ORD_LESS_THAN, bty, lt_lo, c_hi, lo_c]);
-                body.extend_from_slice(&[(6 << 16) | OP_SELECT, shape.ty_id, c_lo, lt_lo, lo_c, c_hi]);
-                c_lo
+                let bits = alloc_id()?;
+                let abs_bits = alloc_id()?;
+                let sign_bits = alloc_id()?;
+                let is_nan = alloc_id()?;
+                let too_big = alloc_id()?;
+                let clamped_bits = alloc_id()?;
+                let s1 = alloc_id()?;
+                let s2 = alloc_id()?;
+                let out_f = alloc_id()?;
+                body.extend_from_slice(&[(4 << 16) | OP_BITCAST, uty, bits, val_id]);
+                body.extend_from_slice(&[(5 << 16) | OP_BITWISE_AND, uty, abs_bits, bits, abs_mask]);
+                body.extend_from_slice(&[(5 << 16) | OP_BITWISE_AND, uty, sign_bits, bits, sign_mask]);
+                body.extend_from_slice(&[(5 << 16) | OP_U_LESS_THAN, bty, is_nan, exp_mask, abs_bits]);
+                body.extend_from_slice(&[(5 << 16) | OP_U_LESS_THAN, bty, too_big, lim_bits, abs_bits]);
+                body.extend_from_slice(&[(5 << 16) | OP_BITWISE_OR, uty, clamped_bits, sign_bits, lim_bits]);
+                body.extend_from_slice(&[(6 << 16) | OP_SELECT, uty, s1, too_big, clamped_bits, bits]);
+                body.extend_from_slice(&[(6 << 16) | OP_SELECT, uty, s2, is_nan, u_zero, s1]);
+                body.extend_from_slice(&[(4 << 16) | OP_BITCAST, shape.ty_id, out_f, s2]);
+                out_f
             } else {
+                let zero_id = ensure_zero(&mut s, shape, &mut added_consts, &mut alloc_id)?;
+                let bad = if use_bitcast {
+                    let uty =
+                        ensure_u32_shape(&mut s, shape.comps, &mut added_types, &mut alloc_id)?;
+                    let exp_mask = ensure_splat(
+                        0x7f80_0000,
+                        &mut u32_exp,
+                        &mut exp_consts,
+                        uty,
+                        shape.comps,
+                        s.u32_ty,
+                        &mut added_consts,
+                        &mut alloc_id,
+                    )?;
+                    let bits = alloc_id()?;
+                    let exp = alloc_id()?;
+                    let eq = alloc_id()?;
+                    body.extend_from_slice(&[(4 << 16) | OP_BITCAST, uty, bits, val_id]);
+                    body.extend_from_slice(&[(5 << 16) | OP_BITWISE_AND, uty, exp, bits, exp_mask]);
+                    body.extend_from_slice(&[(5 << 16) | OP_I_EQUAL, bty, eq, exp, exp_mask]);
+                    eq
+                } else {
+                    let is_nan = alloc_id()?;
+                    let is_inf = alloc_id()?;
+                    let or = alloc_id()?;
+                    body.extend_from_slice(&[(4 << 16) | OP_IS_NAN, bty, is_nan, val_id]);
+                    body.extend_from_slice(&[(4 << 16) | OP_IS_INF, bty, is_inf, val_id]);
+                    body.extend_from_slice(&[(5 << 16) | OP_LOGICAL_OR, bty, or, is_nan, is_inf]);
+                    or
+                };
+                let clean = alloc_id()?;
+                body.extend_from_slice(&[
+                    (6 << 16) | OP_SELECT,
+                    shape.ty_id,
+                    clean,
+                    bad,
+                    zero_id,
+                    val_id,
+                ]);
                 clean
             };
             body.push(w[off]);
@@ -803,14 +853,18 @@ mod tests {
         assert_eq!(count_op(&m1, OP_IS_NAN), 0);
         assert_eq!(count_op(&m1, OP_IS_INF), 0);
         assert_eq!(count_op(&m1, OP_SELECT), 1);
-        assert_eq!(count_op(&m1, OP_F_ORD_GREATER_THAN), 0);
+        assert_eq!(count_op(&m1, OP_F_ORD_LESS_THAN), 0);
 
-        // Mode 2: integer bitcast NaN/Inf -> 0.0 PLUS +-65024 clamp.
+        // Mode 2: pure-integer NaN -> 0.0 and +-Inf / |v|>65024 -> +-65024.0 (zero float comparisons).
         let m2 = fout_finite_bitcast(&words, Some(65024.0)).unwrap().unwrap();
         assert_eq!(count_op(&m2, OP_TYPE_INT), 1);
-        assert_eq!(count_op(&m2, OP_BITCAST), 1);
-        assert_eq!(count_op(&m2, OP_F_ORD_GREATER_THAN), 1);
-        assert_eq!(count_op(&m2, OP_F_ORD_LESS_THAN), 1);
-        assert_eq!(count_op(&m2, OP_SELECT), 3);
+        assert_eq!(count_op(&m2, OP_BITCAST), 2);
+        assert_eq!(count_op(&m2, OP_BITWISE_AND), 2);
+        assert_eq!(count_op(&m2, OP_BITWISE_OR), 1);
+        assert_eq!(count_op(&m2, OP_U_LESS_THAN), 2);
+        assert_eq!(count_op(&m2, OP_SELECT), 2);
+        assert_eq!(count_op(&m2, OP_IS_NAN), 0);
+        assert_eq!(count_op(&m2, OP_IS_INF), 0);
+        assert_eq!(count_op(&m2, OP_F_ORD_LESS_THAN), 0);
     }
 }
