@@ -61,7 +61,9 @@ jobs:
             cargo install --locked cbindgen
           fi
       - name: Fetch large game tables for MK8D and SMO
-        run: python3 scripts/tables.py get --only 0100152000022000 0100000000010000
+        run: |
+          python3 scripts/tables.py get --only 0100152000022000
+          python3 scripts/tables.py get --only 0100000000010000
       - name: Configure JDK 17 and Android SDK / NDK
         run: |
           if [ -n "${JAVA_HOME_17_X64:-}" ]; then
