@@ -514,7 +514,7 @@ static void state(void) {
 }
 #ifdef NEW
 // A GPU-written image whose texture object the game's memory no longer holds, unused for longer than the sweep of the dead images waits: it stays while a texture ID of a pool that is alive
-// names a copy of the object, unless a newer image over the same storage was used or the system is short of memory
+// names a copy of the object, unless a newer image over the same storage was used or memory is urgent (a system trim warning)
 static int orphans(void) {
     enum { KEPT, NEVER_REGISTERED, CLEARED, POOL_GONE, NEWER_IMAGE, PRESSED, WARNED, LOW, CASES };
     static const char *names[CASES] = {"registered in a live pool", "never registered", "its texture ID cleared", "its pool finalized", "registered, with a newer image over its storage", "registered, the system stalls on memory",
@@ -554,7 +554,7 @@ static int orphans(void) {
         int alive = 0;
         for (int i = 0; i < g_nlive; i++) alive |= g_live[i]->serial == serial;
         printf("%s: %s\n", names[c], alive ? "kept" : "evicted");
-        wrong += alive != (c == KEPT);
+        wrong += alive != (c == KEPT || c == PRESSED || c == LOW);
         treg(10 + c, NULL, NULL, 0);
         pool_gen[0] = 0, vka_tex_drop_pool(&pools[0]), pool_gen[0] = ++pool_gens;   // (none of its images is left for the next case)
     }
