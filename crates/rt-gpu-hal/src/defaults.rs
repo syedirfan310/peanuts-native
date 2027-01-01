@@ -11,7 +11,7 @@ use crate::hal::{
 };
 
 /// Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
-pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 17;
+pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 16;
 
 /// `DM_VK_CHUNK_PASS` on Qualcomm's own driver when unset (`chunk_pass_default`): an open pass is split and submitted
 /// after this many draws. None on the Adreno 810.
@@ -181,9 +181,6 @@ pub struct PnBackendDefaults {
     pub pool_giveback_thread: bool,
     /// `DM_VK_HALF_BCAST`: half-subgroup shuffles become two broadcasts at subgroup size 64.
     pub half_bcast: bool,
-    /// `DM_VK_OCCLUSION` defaults off: precise occlusion queries stall replay encoding and return
-    /// broken zero sample counts on fullscreen draws on PowerVR (`DM_VK_OCCLUSION=1` enables them).
-    pub oq_off: bool,
 }
 
 /// A live switch's value, or `default` while it is unset (negative).
@@ -338,7 +335,6 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         // Turnip compiles one at a time and has shaders that take seconds either way: the question would hold up its draws
         parts_timed: !turnip,
         pool_giveback_thread: turnip,
-        oq_off: backend == PnGpuBackend::PowerVr,
     }
 }
 
@@ -451,6 +447,19 @@ pub unsafe extern "C" fn pn_hal_driver_profile(
             .into_owned()
     };
     std::panic::catch_unwind(|| driver_profile(driver_id, &info) as u8).unwrap_or(0)
+}
+
+/// Whether `DM_VK_OCCLUSION` defaults off on `backend` when unset in startup env.
+///
+/// Precise occlusion queries stall replay encoding and return broken zero sample counts on
+/// fullscreen draws on PowerVR (`DM_VK_OCCLUSION=1` enables them).
+pub const fn oq_off_default(backend: PnGpuBackend) -> bool {
+    matches!(backend, PnGpuBackend::PowerVr)
+}
+
+/// Same as [`oq_off_default`], taking `PnGpuBackend` as its `u8` discriminant.
+pub fn oq_off_default_u8(backend: u8) -> bool {
+    oq_off_default(backend_from_u8(backend))
 }
 
 /// The red log line for a driver profile (`pn_hal_driver_profile`'s value): what reports from that driver say; null for

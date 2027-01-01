@@ -592,7 +592,6 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert_eq!(cfg.exec.nanscan_draws_from, 0);
     assert_eq!(cfg.exec.nanscan_draws_to, u32::MAX);
     assert!(cfg.exec.occlusion);
-    assert!(!cfg.exec.occlusion_set);
 
     // PnMemConfig
     assert_eq!(cfg.mem.mem_fileback_ram_gb, 9);
@@ -1020,7 +1019,6 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
 
     // Exec / Nanscan assertions
     assert!(!cfg.exec.occlusion);
-    assert!(cfg.exec.occlusion_set);
     assert_eq!(cfg.exec.skip_warn_pct, 12);
     assert_eq!(cfg.exec.ts_log, 4);
     assert_eq!(cfg.exec.rc_log_lines, 40);
@@ -1047,14 +1045,6 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     let mut cfg_occ = PnEngineConfig::cool_baseline();
     cfg_occ.apply_env_with(|k| occ_win.get(k).cloned());
     assert!(cfg_occ.exec.occlusion);
-    assert!(cfg_occ.exec.occlusion_set);
-
-    // Explicit DM_VK_NO_OCCLUSION=0 marks occlusion_set=true with occlusion=true
-    let no_occ_zero = HashMap::from([("DM_VK_NO_OCCLUSION".to_owned(), "0".to_owned())]);
-    let mut cfg_no_occ_zero = PnEngineConfig::cool_baseline();
-    cfg_no_occ_zero.apply_env_with(|k| no_occ_zero.get(k).cloned());
-    assert!(cfg_no_occ_zero.exec.occlusion);
-    assert!(cfg_no_occ_zero.exec.occlusion_set);
 
     // Mem / Fileback assertions
     assert!(!cfg.mem.placed);

@@ -680,8 +680,6 @@ pub struct PnExecConfig {
     pub occlusion: bool,
     /// `DM_VK_MESH_SCAN_ALWAYS`: look-ahead mesh draw scan even before first mesh draw (default `false`).
     pub mesh_scan_always: bool,
-    /// Whether `DM_VK_OCCLUSION` or `DM_VK_NO_OCCLUSION` was explicitly set in startup env (default `false`).
-    pub occlusion_set: bool,
 }
 
 impl Default for PnExecConfig {
@@ -701,7 +699,6 @@ impl Default for PnExecConfig {
             nanscan_draws_to: u32::MAX,
             occlusion: true,
             mesh_scan_always: false,
-            occlusion_set: false,
         }
     }
 }

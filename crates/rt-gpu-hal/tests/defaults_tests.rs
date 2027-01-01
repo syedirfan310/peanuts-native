@@ -105,7 +105,6 @@ fn today(
         guarded_log2: m, // rt-pso module/chain.rs prepare
         fixed_topology_gs: m, // rt-vk-backend pipeline/make.rs fixed_topology
         precise_pos: m,  // rt-pso module/chain.rs prepare
-        oq_off: p,       // rt-vk-backend exec/queries.rs
     }
 }
 
@@ -327,7 +326,6 @@ fn layout_is_stable() {
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, precise_pos), 66);
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, scratch_depth), 67);
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, half_bcast), 74);
-    assert_eq!(core::mem::offset_of!(PnBackendDefaults, oq_off), 75);
     assert_eq!(
         core::mem::offset_of!(PnBackendDefaultsInput, adreno_740),
         12
@@ -729,19 +727,19 @@ fn an_unset_switch_takes_the_default() {
 
 #[test]
 fn powervr_disables_occlusion_queries_by_default() {
-    assert!(hal(VK_DRIVER_ID_IMAGINATION_PROPRIETARY, VK_VENDOR_IMG, 0, false).oq_off);
-    for (id, vendor, ver) in [
-        (VK_DRIVER_ID_MESA_TURNIP, VK_VENDOR_QUALCOMM, 0x0680_2063),
-        (VK_DRIVER_ID_QUALCOMM_PROPRIETARY, VK_VENDOR_QUALCOMM, QCOM_512_800),
-        (VK_DRIVER_ID_ARM_PROPRIETARY, VK_VENDOR_ARM, 49 << 22),
-        (VK_DRIVER_ID_MESA_PANVK, VK_VENDOR_ARM, 0x0686_3063),
-        (VK_DRIVER_ID_SAMSUNG_PROPRIETARY, VK_VENDOR_SAMSUNG, 0),
-        (VK_DRIVER_ID_MESA_RADV, VK_VENDOR_AMD, 0),
-        (0, 0x1234, 0),
+    use rt_gpu_hal::{oq_off_default, oq_off_default_u8};
+    assert!(oq_off_default(PnGpuBackend::PowerVr));
+    assert!(oq_off_default_u8(PnGpuBackend::PowerVr as u8));
+    for backend in [
+        PnGpuBackend::TurnipAdreno,
+        PnGpuBackend::QualcommStock,
+        PnGpuBackend::MaliStock,
+        PnGpuBackend::MaliPanVk,
+        PnGpuBackend::XclipseRadv,
+        PnGpuBackend::GenericFallback,
     ] {
-        assert!(
-            !hal(id, vendor, ver, false).oq_off,
-            "driver {id} vendor {vendor:#x} must keep occlusion queries enabled by default"
-        );
+        assert!(!oq_off_default(backend), "{backend:?} should keep occlusion queries on");
+        assert!(!oq_off_default_u8(backend as u8));
     }
+    assert!(!oq_off_default_u8(255));
 }

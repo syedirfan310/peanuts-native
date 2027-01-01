@@ -258,14 +258,17 @@ impl Counter {
 
     #[cold]
     fn make(&self, h: &PnVkbExecHost, d: Option<&Device>) -> bool {
-        let cfg = h.cfg();
-        let env_set = cfg.is_some_and(|c| c.exec.occlusion_set);
-        let env_on = cfg.is_none_or(|c| c.exec.occlusion);
+        self.make_with_env(h, d, rt_config::pn_rt_config_occlusion_env_set())
+    }
+
+    #[cold]
+    fn make_with_env(&self, h: &PnVkbExecHost, d: Option<&Device>, env_set: bool) -> bool {
+        let env_on = h.cfg().is_none_or(|c| c.exec.occlusion);
         if !env_on {
             h.log("occlusion queries: off (DM_VK_OCCLUSION=0 or DM_VK_NO_OCCLUSION=1): every samples-passed report writes 1".into());
             return false;
         }
-        if !env_set && d.is_some_and(|d| d.d.oq_off) {
+        if !env_set && d.is_some_and(|d| rt_gpu_hal::oq_off_default_u8(d.d.backend)) {
             h.log("occlusion queries: off by default on this GPU (DM_VK_OCCLUSION=1 to enable): every samples-passed report writes 1".into());
             return false;
         }
@@ -1388,7 +1391,7 @@ mod tests {
             shadow_done: t_shadow_done,
         };
 
-        let make_dev = |oq_off: bool| {
+        let make_dev = |backend: u8| {
             type F = unsafe extern "C" fn();
             // SAFETY: stubs match the Vulkan signatures for the fields populated here.
             let (proc_addr, begin_query, end_query) = unsafe {
@@ -1413,7 +1416,7 @@ mod tests {
                 depth_clear: 0,
                 tick_ns: 0.0,
                 push_descriptors: false,
-                oq_off,
+                backend,
                 proc_addr,
                 fns: super::super::PnVkbExecFns {
                     begin_query,
@@ -1425,24 +1428,25 @@ mod tests {
             unsafe { Device::new(&raw) }
         };
 
-        let run = |occlusion: bool, occlusion_set: bool, oq_off: bool| {
+        let run = |occlusion: bool, env_set: bool, backend: rt_gpu_hal::hal::PnGpuBackend| {
             TEST_CFG.with(|c| {
                 let mut cfg = c.borrow_mut();
                 cfg.exec.occlusion = occlusion;
-                cfg.exec.occlusion_set = occlusion_set;
             });
             TEST_LOGS.with(|logs| logs.borrow_mut().clear());
             TEST_POOLS.with(|p| *p.borrow_mut() = 0);
-            let dev = make_dev(oq_off);
+            let dev = make_dev(backend as u8);
             let counter = Counter::new(Proofs::RULE_L6);
-            let on = counter.on(&host, Some(&dev));
+            let on = counter.make_with_env(&host, Some(&dev), env_set);
             let logs = TEST_LOGS.with(|l| l.borrow().clone());
             let pools = TEST_POOLS.with(|p| *p.borrow());
             (on, logs, pools)
         };
 
+        use rt_gpu_hal::hal::PnGpuBackend;
+
         // Unset on PowerVR: disabled by HAL default with DM_VK_OCCLUSION=1 hint.
-        let (on, logs, pools) = run(true, false, true);
+        let (on, logs, pools) = run(true, false, PnGpuBackend::PowerVr);
         assert!(!on);
         assert_eq!(pools, 0);
         assert_eq!(
@@ -1451,13 +1455,13 @@ mod tests {
         );
 
         // Explicit DM_VK_OCCLUSION=1 (or DM_VK_NO_OCCLUSION=0) on PowerVR: enabled.
-        let (on, logs, pools) = run(true, true, true);
+        let (on, logs, pools) = run(true, true, PnGpuBackend::PowerVr);
         assert!(on);
         assert_eq!(pools, 1);
         assert!(logs[0].starts_with("occlusion queries: counted on the GPU"));
 
         // Explicit DM_VK_OCCLUSION=0 (or DM_VK_NO_OCCLUSION=1) on non-PowerVR: disabled with exact env wording.
-        let (on, logs, pools) = run(false, true, false);
+        let (on, logs, pools) = run(false, true, PnGpuBackend::TurnipAdreno);
         assert!(!on);
         assert_eq!(pools, 0);
         assert_eq!(
@@ -1465,8 +1469,8 @@ mod tests {
             vec!["occlusion queries: off (DM_VK_OCCLUSION=0 or DM_VK_NO_OCCLUSION=1): every samples-passed report writes 1"]
         );
 
-        // Direct C test setting occlusion=false without occlusion_set: disabled with exact env wording.
-        let (on, logs, pools) = run(false, false, false);
+        // Direct C test setting occlusion=false without env_set: disabled with exact env wording.
+        let (on, logs, pools) = run(false, false, PnGpuBackend::TurnipAdreno);
         assert!(!on);
         assert_eq!(pools, 0);
         assert_eq!(
@@ -1475,7 +1479,7 @@ mod tests {
         );
 
         // Unset on non-PowerVR: enabled by default.
-        let (on, logs, pools) = run(true, false, false);
+        let (on, logs, pools) = run(true, false, PnGpuBackend::TurnipAdreno);
         assert!(on);
         assert_eq!(pools, 1);
         assert!(logs[0].starts_with("occlusion queries: counted on the GPU"));

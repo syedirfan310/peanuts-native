@@ -930,10 +930,8 @@ impl PnEngineConfig {
         }
         if let Some(v) = get_nonempty("DM_VK_OCCLUSION") {
             self.exec.occlusion = parse_c_bool(&v).unwrap_or(true);
-            self.exec.occlusion_set = true;
         } else if let Some(v) = get_nonempty("DM_VK_NO_OCCLUSION") {
             self.exec.occlusion = !parse_c_bool(&v).unwrap_or(false);
-            self.exec.occlusion_set = true;
         }
         if let Some(v) = get_nonempty("DM_VK_SKIP_WARN")
             && let Some(i) = parse_c_i32(&v)
@@ -1787,6 +1785,11 @@ pub fn pn_rt_config_set_gident_active(active: bool) -> bool {
 /// Returns whether `TU_OQ_WFI=2` is set in the process environment.
 pub fn pn_rt_config_tu_oq_wfi2_env() -> bool {
     env_nonempty("TU_OQ_WFI").as_deref() == Some("2")
+}
+
+/// Returns whether `DM_VK_OCCLUSION` or `DM_VK_NO_OCCLUSION` is explicitly set in the process environment.
+pub fn pn_rt_config_occlusion_env_set() -> bool {
+    env_nonempty("DM_VK_OCCLUSION").is_some() || env_nonempty("DM_VK_NO_OCCLUSION").is_some()
 }
 
 /// Reads `DM_VK_LIGHT_ATLAS_PREFETCH` (default `true`): eagerly prepare baked-lighting atlases on

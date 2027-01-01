@@ -77,7 +77,7 @@
 /**
  * Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
  */
-#define PN_BACKEND_DEFAULTS_VERSION 17
+#define PN_BACKEND_DEFAULTS_VERSION 16
 
 /**
  * `DM_VK_CHUNK_PASS` on Qualcomm's own driver when unset (`chunk_pass_default`): an open pass is split and submitted
@@ -886,11 +886,6 @@ typedef struct PnBackendDefaults {
      * `DM_VK_HALF_BCAST`: half-subgroup shuffles become two broadcasts at subgroup size 64.
      */
     bool half_bcast;
-    /**
-     * `DM_VK_OCCLUSION` defaults off: precise occlusion queries stall replay encoding and return
-     * broken zero sample counts on fullscreen draws on PowerVR (`DM_VK_OCCLUSION=1` enables them).
-     */
-    bool oq_off;
 } PnBackendDefaults;
 
 /**

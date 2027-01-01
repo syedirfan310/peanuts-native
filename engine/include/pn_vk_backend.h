@@ -2740,10 +2740,10 @@ typedef struct PnVkbExecDevice {
      */
     bool push_descriptors;
     /**
-     * `PnBackendDefaults::oq_off`: disable occlusion queries when neither `DM_VK_OCCLUSION` nor
-     * `DM_VK_NO_OCCLUSION` is set in startup env.
+     * `PnGpuBackend` discriminant (`vka_hal_backend()`): drives backend-specific query defaults
+     * (zero = `TurnipAdreno`, matching zero-initialized C test structs).
      */
-    bool oq_off;
+    uint8_t backend;
     /**
      * `vkGetDeviceProcAddr`, for what the replay's table has not.
      */
